@@ -8,7 +8,13 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional
 
 class Database:
-    def __init__(self, db_path: str = "database.sqlite"):
+    def __init__(self, db_path: str = None):
+        if db_path is None:
+            # Get absolute path to database directory
+            backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            db_dir = os.path.join(os.path.dirname(backend_dir), 'database')
+            os.makedirs(db_dir, exist_ok=True)
+            db_path = os.path.join(db_dir, 'farming_data.db')
         self.db_path = db_path
         self.init_database()
     

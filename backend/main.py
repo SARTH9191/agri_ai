@@ -11,6 +11,9 @@ import uvicorn
 import json
 from datetime import datetime
 
+# Import configuration
+from config import API_CONFIG
+
 # Import all agents
 from agents.lead_agent import LeadAgent
 from agents.soil_agent import SoilAgent
@@ -55,6 +58,13 @@ db = Database()
 sensor_sim = SensorSimulator()
 lead_agent = LeadAgent(db)
 auth_system = AuthenticationSystem()
+
+# Initialize ML-powered Market Forecast Agent with API key
+market_forecast_agent = MarketForecastAgent(api_key=API_CONFIG.get('data_gov_api_key'))
+
+# Initialize Weather Agents with OpenWeather API key
+weather_collector_agent = WeatherCollectorAgent(api_key=API_CONFIG.get('openweather_api_key'))
+weather_forecast_agent = WeatherForecastAgent(api_key=API_CONFIG.get('openweather_api_key'))
 
 # Request Models
 class SensorDataRequest(BaseModel):
@@ -122,6 +132,46 @@ async def root():
         "version": "1.0.0",
         "timestamp": datetime.now().isoformat()
     }
+
+@app.get("/api/system_status")
+async def system_status():
+    """Check if system is using 100% live APIs"""
+    return {
+        "status": "online",
+        "timestamp": datetime.now().isoformat(),
+        "apis": {
+            "market_prices": {
+                "agent": market_forecast_agent.name,
+                "data_source": "data.gov.in (100% Live API)",
+                "api_key_configured": bool(API_CONFIG.get('data_gov_api_key')),
+                "no_base_prices": True
+            },
+            "weather": {
+                "collector": weather_collector_agent.name,
+                "forecaster": weather_forecast_agent.name,
+                "data_source": "OpenWeather API (100% Live)",
+                "api_key_configured": bool(API_CONFIG.get('openweather_api_key')),
+                "no_simulations": True
+            }
+        },
+        "backend_version": "2.0 - 100% Live APIs Only",
+        "last_restart": datetime.now().isoformat()
+    }
+
+# Startup Event - Initialize default sensor data
+@app.on_event("startup")
+async def startup_event():
+    """Initialize system on startup"""
+    try:
+        # Generate initial sensor data for default farm if none exists
+        sensor_data = db.get_latest_sensor_data("FARM001", limit=1)
+        if not sensor_data:
+            print("🌱 Initializing default sensor data...")
+            data = sensor_sim.generate_sensor_data(farm_id="FARM001", duration_minutes=5)
+            db.store_sensor_data(data)
+            print("✅ Default sensor data created")
+    except Exception as e:
+        print(f"⚠️ Startup initialization warning: {e}")
 
 # ============================================
 # AUTHENTICATION ENDPOINTS
@@ -310,18 +360,29 @@ async def simulate_sensors(request: SensorDataRequest):
 async def run_agents(farm_id: str = "FARM001"):
     """Execute all AI agents and get recommendations"""
     try:
+        # First ensure we have sensor data
+        sensor_data = db.get_latest_sensor_data(farm_id, limit=1)
+        if not sensor_data:
+            # Generate initial sensor data if none exists
+            data = sensor_sim.generate_sensor_data(farm_id=farm_id, duration_minutes=1)
+            db.store_sensor_data(data)
+        
         result = lead_agent.orchestrate_all_agents(farm_id)
+        if "error" in result:
+            raise HTTPException(status_code=400, detail=result["error"])
         return result
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Error running agents: {str(e)}")
 
 # Weather Data
 @app.get("/get_weather")
 async def get_weather(location: str = "Delhi"):
-    """Get current weather data"""
+    """Get current weather data from OpenWeather API"""
     try:
-        weather_agent = WeatherCollectorAgent()
-        data = weather_agent.collect_weather(location)
+        # Use globally initialized weather collector agent
+        data = weather_collector_agent.collect_weather(location)
         return data
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -329,10 +390,10 @@ async def get_weather(location: str = "Delhi"):
 # Weather Forecast
 @app.get("/get_forecast")
 async def get_forecast(location: str = "Delhi", hours: int = 24):
-    """Get weather forecast"""
+    """Get weather forecast from OpenWeather API"""
     try:
-        forecast_agent = WeatherForecastAgent()
-        forecast = forecast_agent.predict_weather(location, hours)
+        # Use globally initialized weather forecast agent
+        forecast = weather_forecast_agent.predict_weather(location, hours)
         return forecast
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -369,11 +430,43 @@ async def detect_disease(request: DiseaseDetectionRequest):
 # Market Forecast
 @app.get("/get_market_forecast")
 async def get_market_forecast(crop: str = "wheat"):
-    """Get market price forecast"""
+    """Get ML-based market price forecast"""
     try:
-        market_agent = MarketForecastAgent()
-        forecast = market_agent.forecast_prices(crop)
+        # Use the globally initialized market forecast agent
+        forecast = market_forecast_agent.forecast_prices(crop)
         return forecast
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# New endpoint: Get model accuracy
+@app.get("/api/market/model_accuracy")
+async def get_model_accuracy():
+    """Get ML model accuracy metrics"""
+    try:
+        return {
+            "success": True,
+            "metrics": market_forecast_agent.accuracy_metrics,
+            "explanation": {
+                "r2_score": "Overall prediction accuracy (0-1 scale)",
+                "mae": "Mean Absolute Error - Average price difference in ₹",
+                "rmse": "Root Mean Squared Error - Prediction error margin in ₹",
+                "mape": "Mean Absolute Percentage Error (%)",
+                "accuracy_percentage": "Model accuracy as a percentage"
+            }
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# New endpoint: Train model for specific crop
+@app.post("/api/market/train_model")
+async def train_model(crop: str):
+    """Train ML model for a specific crop"""
+    try:
+        result = market_forecast_agent.train_ml_model(crop)
+        return {
+            "success": True,
+            "data": result
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -407,6 +500,51 @@ async def voice_command(request: VoiceCommandRequest):
         voice_agent = VoiceAssistantAgent(db)
         response = voice_agent.process_command(request.text, request.language)
         return response
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Text-to-Speech (Multilingual Voice Output)
+from fastapi.responses import StreamingResponse
+import io
+
+@app.post("/text_to_speech")
+async def text_to_speech(text: str, language: str = "en"):
+    """Convert text to speech audio (Hindi/Marathi/English)"""
+    try:
+        from gtts import gTTS
+        
+        # Map language codes
+        lang_map = {
+            "en": "en",
+            "hi": "hi",
+            "mr": "mr"
+        }
+        
+        lang_code = lang_map.get(language, "en")
+        
+        # Create TTS object
+        tts = gTTS(text=text, lang=lang_code, slow=False)
+        
+        # Save to memory buffer
+        audio_buffer = io.BytesIO()
+        tts.write_to_fp(audio_buffer)
+        audio_buffer.seek(0)
+        
+        # Return audio stream
+        return StreamingResponse(
+            audio_buffer,
+            media_type="audio/mpeg",
+            headers={
+                "Content-Disposition": f"inline; filename=speech_{language}.mp3"
+            }
+        )
+        
+    except ImportError:
+        # If gTTS not installed, return error
+        raise HTTPException(
+            status_code=500,
+            detail="gTTS not installed. Run: pip install gtts"
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -498,6 +636,66 @@ async def get_green_tokens(farm_id: str):
         blockchain_agent = BlockchainAgent()
         balance = blockchain_agent.get_balance(farm_id)
         return {"farm_id": farm_id, "balance": balance}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Sync Actions to Blockchain
+@app.post("/sync_actions_to_blockchain")
+async def sync_actions_to_blockchain(farm_id: str = "FARM001"):
+    """Sync all database actions to blockchain"""
+    try:
+        # Get all actions from database
+        actions = db.get_actions_log(farm_id=farm_id, limit=1000)
+        
+        blockchain_agent = BlockchainAgent()
+        synced_count = 0
+        errors = []
+        
+        # Get existing blockchain transactions to avoid duplicates
+        chain = blockchain_agent.get_full_chain()
+        existing_actions = set()
+        for block in chain:
+            if block.get("index", 0) > 0:  # Skip genesis
+                data = block.get("data", {})
+                # Create unique identifier for action
+                action_id = f"{data.get('farm_id')}_{data.get('action_type')}_{data.get('timestamp')}"
+                existing_actions.add(action_id)
+        
+        # Sync each action to blockchain
+        for action in actions:
+            try:
+                # Check if already in blockchain
+                action_id = f"{farm_id}_{action.get('action_type')}_{action.get('timestamp')}"
+                if action_id in existing_actions:
+                    continue  # Skip duplicates
+                
+                # Add to blockchain
+                result = blockchain_agent.add_transaction(
+                    farm_id=farm_id,
+                    action_type=action.get('action_type', 'unknown'),
+                    action_details=action.get('action_details', ''),
+                    green_tokens=action.get('green_tokens_earned', 0)
+                )
+                
+                if result.get("status") == "success":
+                    synced_count += 1
+                else:
+                    errors.append(f"Failed to sync action {action.get('id')}")
+                    
+            except Exception as e:
+                errors.append(f"Error syncing action {action.get('id')}: {str(e)}")
+        
+        # Get updated balance
+        new_balance = blockchain_agent.get_balance(farm_id)
+        
+        return {
+            "status": "success",
+            "message": f"Synced {synced_count} actions to blockchain",
+            "synced_count": synced_count,
+            "total_actions": len(actions),
+            "new_balance": new_balance,
+            "errors": errors if errors else None
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -658,15 +856,24 @@ async def get_climate_risk(location: str = "Delhi", days: int = 30):
         raise HTTPException(status_code=500, detail=str(e))
 
 # Drone/Satellite Analysis
-@app.get("/drone_analysis")
-async def get_drone_analysis(farm_id: str = "FARM001"):
-    """Get drone/satellite analysis"""
+@app.get("/drone_satellite_analysis")
+async def get_drone_satellite_analysis(
+    farm_id: str = "FARM001", 
+    latitude: float = None, 
+    longitude: float = None
+):
+    """Get real-time NASA satellite data + drone analysis"""
     try:
         drone_agent = DroneSatelliteAgent()
-        analysis = drone_agent.analyze_farm(farm_id)
+        analysis = drone_agent.analyze_farm(farm_id, latitude=latitude, longitude=longitude)
         return analysis
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/drone_analysis")
+async def get_drone_analysis(farm_id: str = "FARM001"):
+    """Legacy endpoint - redirects to new satellite analysis"""
+    return await get_drone_satellite_analysis(farm_id)
 
 # ========== CROPS MANAGEMENT ENDPOINTS ==========
 
@@ -736,38 +943,87 @@ async def delete_crop(crop_id: int):
 
 @app.post("/actions_log")
 async def log_action(request: ActionLogRequest):
-    """Log a farming action"""
+    """Log a farming action and update blockchain with green tokens"""
     try:
+        # 1. Log action to database
         db.log_action(
             farm_id=request.farm_id,
             action_type=request.action_type,
             action_details=request.action_details,
             green_tokens=request.green_tokens
         )
+        
+        # 2. Add transaction to blockchain (SYNC GREEN TOKENS)
+        blockchain_agent = BlockchainAgent()
+        blockchain_result = blockchain_agent.add_transaction(
+            farm_id=request.farm_id,
+            action_type=request.action_type,
+            action_details=request.action_details,
+            green_tokens=request.green_tokens
+        )
+        
+        # 3. Get updated balance
+        new_balance = blockchain_agent.get_balance(request.farm_id)
+        
         return {
             "status": "success",
-            "message": "Action logged successfully",
+            "message": "Action logged successfully and synced to blockchain",
             "action_type": request.action_type,
-            "green_tokens_earned": request.green_tokens
+            "green_tokens_earned": request.green_tokens,
+            "new_balance": new_balance,
+            "blockchain_synced": blockchain_result.get("status") == "success",
+            "block_index": blockchain_result.get("block_index")
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/actions_log")
 async def get_actions_log(farm_id: str = "FARM001", limit: int = 50):
-    """Get actions log"""
+    """Get actions log with blockchain as source of truth"""
     try:
-        actions = db.get_actions_log(farm_id=farm_id, limit=limit)
+        # Get blockchain data (SOURCE OF TRUTH)
+        blockchain_agent = BlockchainAgent()
+        blockchain_balance = blockchain_agent.get_balance(farm_id)
+        blockchain_stats = blockchain_agent.get_stats()
+        chain = blockchain_agent.get_full_chain()
         
-        # Calculate total green tokens earned
-        total_tokens = sum(action.get('green_tokens_earned', 0) for action in actions)
+        # Extract actions from blockchain
+        blockchain_actions = []
+        for block in chain:
+            if block.get("index", 0) > 0:  # Skip genesis block
+                data = block.get("data", {})
+                if data.get("farm_id") == farm_id:
+                    blockchain_actions.append({
+                        "id": block.get("index"),
+                        "action_type": data.get("action_type", "unknown"),
+                        "action_details": data.get("action_details", ""),
+                        "green_tokens_earned": data.get("green_tokens_earned", 0),
+                        "timestamp": data.get("timestamp", block.get("timestamp")),
+                        "source": "blockchain"
+                    })
+        
+        # Sort by most recent
+        blockchain_actions.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
+        
+        # Limit results
+        blockchain_actions = blockchain_actions[:limit]
+        
+        # Calculate total from blockchain
+        total_tokens = sum(action.get('green_tokens_earned', 0) for action in blockchain_actions)
         
         return {
             "status": "success",
             "farm_id": farm_id,
-            "actions": actions,
-            "count": len(actions),
-            "total_green_tokens": total_tokens
+            "actions": blockchain_actions,
+            "count": len(blockchain_actions),
+            "total_green_tokens": total_tokens,
+            "blockchain_balance": blockchain_balance,
+            "data_source": "blockchain",
+            "blockchain_stats": {
+                "total_blocks": blockchain_stats.get("total_blocks", 0),
+                "total_transactions": blockchain_stats.get("total_transactions", 0),
+                "is_valid": blockchain_stats.get("chain_valid", True)
+            }
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

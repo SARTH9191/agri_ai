@@ -128,7 +128,7 @@ if ($push -eq "y") {
 Write-Host ""
 Write-Host "📝 Git commands for future updates:" -ForegroundColor Yellow
 Write-Host "   git add ." -ForegroundColor Cyan
-Write-Host "   git commit -m 'Your commit message'" -ForegroundColor Cyan
+Write-Host '   git commit -m "Your commit message"' -ForegroundColor Cyan
 Write-Host "   git push" -ForegroundColor Cyan
 
 Write-Host ""

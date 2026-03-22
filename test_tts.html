@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test TTS</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+        }
+        button {
+            padding: 12px 24px;
+            margin: 10px;
+            font-size: 16px;
+            cursor: pointer;
+            border-radius: 8px;
+            border: none;
+            background: #10b981;
+            color: white;
+        }
+        button:hover {
+            background: #059669;
+        }
+        .log {
+            background: #f3f4f6;
+            padding: 15px;
+            border-radius: 8px;
+            margin-top: 20px;
+            max-height: 400px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 12px;
+        }
+        .success { color: #10b981; }
+        .error { color: #ef4444; }
+        .info { color: #3b82f6; }
+    </style>
+</head>
+<body>
+    <h1>🔊 TTS Testing Tool</h1>
+    
+    <h2>Test 1: Backend gTTS</h2>
+    <button onclick="testBackendTTS('en')">Test English (Backend)</button>
+    <button onclick="testBackendTTS('hi')">Test Hindi (Backend)</button>
+    <button onclick="testBackendTTS('mr')">Test Marathi (Backend)</button>
+    
+    <h2>Test 2: Browser Web Speech</h2>
+    <button onclick="testBrowserTTS('en')">Test English (Browser)</button>
+    <button onclick="testBrowserTTS('hi')">Test Hindi (Browser)</button>
+    <button onclick="testBrowserTTS('mr')">Test Marathi (Browser)</button>
+    
+    <h2>Test 3: System Audio</h2>
+    <button onclick="testSystemAudio()">Play Test Beep</button>
+    
+    <div class="log" id="log"></div>
+
+    <script>
+        const API_URL = 'http://localhost:8000';
+        
+        function log(message, type = 'info') {
+            const logDiv = document.getElementById('log');
+            const time = new Date().toLocaleTimeString();
+            const className = type === 'error' ? 'error' : type === 'success' ? 'success' : 'info';
+            logDiv.innerHTML += `<div class="${className}">[${time}] ${message}</div>`;
+            logDiv.scrollTop = logDiv.scrollHeight;
+            console.log(message);
+        }
+
+        async function testBackendTTS(lang) {
+            const texts = {
+                'en': 'Hello! This is a test of the text to speech system.',
+                'hi': 'नमस्ते! यह टेक्स्ट टू स्पीच सिस्टम का परीक्षण है।',
+                'mr': 'नमस्कार! ही टेक्स्ट टू स्पीच सिस्टमची चाचणी आहे।'
+            };
+            
+            const text = texts[lang];
+            log(`🔊 Testing backend TTS (${lang}): "${text}"`, 'info');
+            
+            try {
+                const url = `${API_URL}/text_to_speech?text=${encodeURIComponent(text)}&language=${lang}`;
+                log(`📡 Fetching: ${url}`, 'info');
+                
+                const response = await fetch(url);
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+                
+                log(`✅ Response received: ${response.status} ${response.statusText}`, 'success');
+                log(`📦 Content-Type: ${response.headers.get('Content-Type')}`, 'info');
+                
+                const blob = await response.blob();
+                log(`📦 Blob size: ${blob.size} bytes`, 'info');
+                
+                if (blob.size === 0) {
+                    throw new Error('Received empty audio blob');
+                }
+                
+                const audioUrl = URL.createObjectURL(blob);
+                const audio = new Audio(audioUrl);
+                
+                audio.volume = 1.0;
+                
+                audio.onloadedmetadata = () => {
+                    log(`🎵 Audio loaded, duration: ${audio.duration.toFixed(2)} seconds`, 'success');
+                };
+                
+                audio.onplay = () => {
+                    log(`▶️ Audio playing...`, 'success');
+                };
+                
+                audio.onended = () => {
+                    log(`⏹️ Audio finished`, 'success');
+                    URL.revokeObjectURL(audioUrl);
+                };
+                
+                audio.onerror = (e) => {
+                    log(`❌ Audio error: ${audio.error ? audio.error.message : 'Unknown error'}`, 'error');
+                    URL.revokeObjectURL(audioUrl);
+                };
+                
+                log(`🎬 Attempting to play...`, 'info');
+                await audio.play();
+                log(`✅ Play command successful`, 'success');
+                
+            } catch (error) {
+                log(`❌ Backend TTS failed: ${error.message}`, 'error');
+            }
+        }
+
+        async function testBrowserTTS(lang) {
+            const texts = {
+                'en': 'Hello! This is a test of browser speech.',
+                'hi': 'नमस्ते! यह ब्राउज़र स्पीच का परीक्षण है।',
+                'mr': 'नमस्कार! ही ब्राउझर स्पीचची चाचणी आहे।'
+            };
+            
+            const text = texts[lang];
+            log(`🗣️ Testing browser TTS (${lang}): "${text}"`, 'info');
+            
+            if (!('speechSynthesis' in window)) {
+                log(`❌ Browser does not support Speech Synthesis`, 'error');
+                return;
+            }
+            
+            // Load voices
+            let voices = window.speechSynthesis.getVoices();
+            if (voices.length === 0) {
+                log(`⏳ Waiting for voices to load...`, 'info');
+                await new Promise(resolve => {
+                    window.speechSynthesis.onvoiceschanged = () => {
+                        voices = window.speechSynthesis.getVoices();
+                        resolve();
+                    };
+                    setTimeout(resolve, 1000);
+                });
+            }
+            
+            log(`📢 Available voices: ${voices.length}`, 'info');
+            voices.forEach(voice => {
+                log(`  - ${voice.name} (${voice.lang})`, 'info');
+            });
+            
+            const langMap = {
+                'hi': 'hi-IN',
+                'mr': 'mr-IN',
+                'en': 'en-US'
+            };
+            
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = langMap[lang];
+            utterance.rate = 0.9;
+            utterance.pitch = 1.0;
+            utterance.volume = 1.0;
+            
+            const voice = voices.find(v => v.lang.startsWith(lang) || v.lang === langMap[lang]);
+            if (voice) {
+                utterance.voice = voice;
+                log(`✅ Using voice: ${voice.name} (${voice.lang})`, 'success');
+            } else {
+                log(`⚠️ No native voice found, using default`, 'info');
+            }
+            
+            utterance.onstart = () => log(`▶️ Browser TTS started`, 'success');
+            utterance.onend = () => log(`⏹️ Browser TTS finished`, 'success');
+            utterance.onerror = (e) => log(`❌ Browser TTS error: ${e.error}`, 'error');
+            
+            window.speechSynthesis.speak(utterance);
+            log(`🎬 Browser TTS command issued`, 'info');
+        }
+
+        function testSystemAudio() {
+            log(`🔔 Testing system audio with beep...`, 'info');
+            
+            // Create a simple beep using Web Audio API
+            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            
+            oscillator.frequency.value = 440; // A4 note
+            oscillator.type = 'sine';
+            
+            gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.5);
+            
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.5);
+            
+            log(`✅ Beep played (if you heard it, audio system works)`, 'success');
+        }
+
+        // Initial check
+        window.onload = () => {
+            log(`🚀 TTS Test Tool Loaded`, 'success');
+            log(`📍 Backend URL: ${API_URL}`, 'info');
+            log(`🌐 Browser: ${navigator.userAgent}`, 'info');
+            
+            if ('speechSynthesis' in window) {
+                log(`✅ Browser supports Web Speech API`, 'success');
+            } else {
+                log(`❌ Browser does NOT support Web Speech API`, 'error');
+            }
+            
+            // Check audio permissions
+            if ('permissions' in navigator) {
+                navigator.permissions.query({name: 'microphone'}).then(result => {
+                    log(`🎤 Microphone permission: ${result.state}`, 'info');
+                });
+            }
+            
+            log(`\n👉 Click buttons above to test TTS`, 'info');
+        };
+    </script>
+</body>
+</html>

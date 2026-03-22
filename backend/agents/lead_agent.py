@@ -26,7 +26,7 @@ class LeadAgent:
         # Get latest sensor data
         sensor_data = self.db.get_latest_sensor_data(farm_id, limit=1)
         if not sensor_data:
-            return {"error": "No sensor data available"}
+            return {"error": "No sensor data available. Please simulate sensors first."}
         
         latest_sensors = sensor_data[0]
         
@@ -41,78 +41,115 @@ class LeadAgent:
             "priority_actions": []
         }
         
-        # Import and execute agents
-        from agents.soil_agent import SoilAgent
-        from agents.weather_forecast_agent import WeatherForecastAgent
-        from agents.water_management_agent import WaterManagementAgent
-        from agents.fertilizer_agent import FertilizerAgent
-        from agents.disease_detection_agent import DiseaseDetectionAgent
-        from agents.yield_prediction_agent import YieldPredictionAgent
-        from agents.sustainability_agent import SustainabilityAgent
-        
-        # 1. Soil Analysis (Foundation)
-        soil_agent = SoilAgent(self.db)
-        soil_result = soil_agent.analyze_soil(latest_sensors)
-        results["agent_results"]["soil"] = soil_result
-        
-        # 2. Weather Forecast (Critical for decisions)
-        weather_agent = WeatherForecastAgent()
-        weather_forecast = weather_agent.predict_weather("Delhi", 24)
-        results["agent_results"]["weather"] = weather_forecast
-        
-        # 3. Water Management (Critical)
-        water_agent = WaterManagementAgent(self.db)
-        water_decision = water_agent.calculate_irrigation_need(latest_sensors, weather_forecast)
-        results["agent_results"]["water"] = water_decision
-        
-        # 4. Fertilizer Recommendation
-        fertilizer_agent = FertilizerAgent(self.db)
-        fertilizer_plan = fertilizer_agent.recommend_fertilizer(latest_sensors)
-        results["agent_results"]["fertilizer"] = fertilizer_plan
-        
-        # 5. Disease Detection
-        disease_agent = DiseaseDetectionAgent()
-        disease_check = disease_agent.detect_disease("wheat", [])
-        results["agent_results"]["disease"] = disease_check
-        
-        # 6. Yield Prediction
-        yield_agent = YieldPredictionAgent(self.db)
-        yield_pred = yield_agent.predict_yield("wheat", 2.0, soil_result.get("quality", "medium"))
-        results["agent_results"]["yield"] = yield_pred
-        
-        # 7. Sustainability Check
-        sustainability_agent = SustainabilityAgent(self.db)
-        sustainability = sustainability_agent.calculate_sustainability_score(farm_id)
-        results["agent_results"]["sustainability"] = sustainability
-        
-        # Conflict Resolution
-        conflicts = self._resolve_conflicts(water_decision, weather_forecast, fertilizer_plan)
-        results["conflict_resolutions"] = conflicts
-        
-        # Generate Global Recommendations
-        global_recs = self._generate_global_recommendations(results["agent_results"])
-        results["global_recommendations"] = global_recs
-        
-        # Priority Actions
-        priority = self._determine_priority_actions(results["agent_results"])
-        results["priority_actions"] = priority
-        
-        # Store recommendations
-        for rec in global_recs:
-            self.db.store_recommendation(
-                farm_id=farm_id,
-                agent_name="Lead Agent",
-                rec_type="global",
-                rec_text=rec,
-                priority="high"
-            )
-        
-        results["orchestration_summary"] = {
-            "total_agents_executed": 7,
-            "conflicts_resolved": len(conflicts),
-            "recommendations_generated": len(global_recs),
-            "system_health": "optimal"
-        }
+        try:
+            # Import and execute agents
+            from agents.soil_agent import SoilAgent
+            from agents.weather_forecast_agent import WeatherForecastAgent
+            from agents.water_management_agent import WaterManagementAgent
+            from agents.fertilizer_agent import FertilizerAgent
+            from agents.disease_detection_agent import DiseaseDetectionAgent
+            from agents.yield_prediction_agent import YieldPredictionAgent
+            from agents.sustainability_agent import SustainabilityAgent
+            
+            # 1. Soil Analysis (Foundation)
+            try:
+                soil_agent = SoilAgent(self.db)
+                soil_result = soil_agent.analyze_soil(latest_sensors)
+                results["agent_results"]["soil"] = soil_result
+            except Exception as e:
+                results["agent_results"]["soil"] = {"error": str(e), "status": "failed"}
+            
+            # 2. Weather Forecast (Critical for decisions)
+            try:
+                weather_agent = WeatherForecastAgent()
+                weather_forecast = weather_agent.predict_weather("Delhi", 24)
+                results["agent_results"]["weather"] = weather_forecast
+            except Exception as e:
+                weather_forecast = {"summary": {}, "rain_probability": 0}
+                results["agent_results"]["weather"] = {"error": str(e), "status": "failed"}
+            
+            # 3. Water Management (Critical)
+            try:
+                water_agent = WaterManagementAgent(self.db)
+                water_decision = water_agent.calculate_irrigation_need(latest_sensors, weather_forecast)
+                results["agent_results"]["water"] = water_decision
+            except Exception as e:
+                water_decision = {"should_irrigate": False}
+                results["agent_results"]["water"] = {"error": str(e), "status": "failed"}
+            
+            # 4. Fertilizer Recommendation
+            try:
+                fertilizer_agent = FertilizerAgent(self.db)
+                fertilizer_plan = fertilizer_agent.recommend_fertilizer(latest_sensors)
+                results["agent_results"]["fertilizer"] = fertilizer_plan
+            except Exception as e:
+                fertilizer_plan = {"recommended": False}
+                results["agent_results"]["fertilizer"] = {"error": str(e), "status": "failed"}
+            
+            # 5. Disease Detection
+            try:
+                disease_agent = DiseaseDetectionAgent()
+                disease_check = disease_agent.detect_disease("wheat", [])
+                results["agent_results"]["disease"] = disease_check
+            except Exception as e:
+                results["agent_results"]["disease"] = {"error": str(e), "status": "failed"}
+            
+            # 6. Yield Prediction
+            try:
+                yield_agent = YieldPredictionAgent(self.db)
+                soil_quality = results["agent_results"].get("soil", {}).get("quality", "medium")
+                yield_pred = yield_agent.predict_yield("wheat", 2.0, soil_quality)
+                results["agent_results"]["yield"] = yield_pred
+            except Exception as e:
+                results["agent_results"]["yield"] = {"error": str(e), "status": "failed"}
+            
+            # 7. Sustainability Check
+            try:
+                sustainability_agent = SustainabilityAgent(self.db)
+                sustainability = sustainability_agent.calculate_sustainability_score(farm_id)
+                results["agent_results"]["sustainability"] = sustainability
+            except Exception as e:
+                results["agent_results"]["sustainability"] = {"error": str(e), "status": "failed"}
+            
+            # Conflict Resolution
+            conflicts = self._resolve_conflicts(water_decision, weather_forecast, fertilizer_plan)
+            results["conflict_resolutions"] = conflicts
+            
+            # Generate Global Recommendations
+            global_recs = self._generate_global_recommendations(results["agent_results"])
+            results["global_recommendations"] = global_recs
+            
+            # Priority Actions
+            priority = self._determine_priority_actions(results["agent_results"])
+            results["priority_actions"] = priority
+            
+            # Store recommendations
+            for rec in global_recs:
+                try:
+                    self.db.store_recommendation(
+                        farm_id=farm_id,
+                        agent_name="Lead Agent",
+                        rec_type="global",
+                        rec_text=rec,
+                        priority="high"
+                    )
+                except Exception:
+                    pass  # Non-critical, continue
+            
+            # Count successful agents
+            successful_agents = sum(1 for r in results["agent_results"].values() if "error" not in r)
+            
+            results["orchestration_summary"] = {
+                "total_agents_executed": 7,
+                "successful_agents": successful_agents,
+                "conflicts_resolved": len(conflicts),
+                "recommendations_generated": len(global_recs),
+                "system_health": "optimal" if successful_agents >= 5 else "degraded" if successful_agents >= 3 else "critical"
+            }
+            
+        except Exception as e:
+            results["error"] = f"Orchestration failed: {str(e)}"
+            results["orchestration_summary"] = {"system_health": "error"}
         
         return results
     

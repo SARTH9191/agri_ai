@@ -35,7 +35,11 @@ function Dashboard({ farmId, apiUrl }) {
       
       setLoading(false);
     } catch (error) {
-      console.error('Error fetching dashboard data:', error);
+      if (error.code === 'ERR_NETWORK') {
+        console.warn('Backend not available - will retry...');
+      } else {
+        console.error('Error fetching dashboard data:', error);
+      }
       setLoading(false);
     }
   };
@@ -46,7 +50,9 @@ function Dashboard({ farmId, apiUrl }) {
       setRealtimeRecs(response.data.recommendations || []);
       setLastUpdate(new Date());
     } catch (error) {
-      console.error('Error fetching real-time recommendations:', error);
+      if (error.code !== 'ERR_NETWORK') {
+        console.error('Error fetching real-time recommendations:', error);
+      }
     }
   };
 
@@ -63,7 +69,11 @@ function Dashboard({ farmId, apiUrl }) {
       const response = await axios.post(`${apiUrl}/test/scenario/${scenario}`);
       alert(`✅ ${response.data.message}\n\nRecommendations will update in ~10 seconds!`);
     } catch (error) {
-      alert(`❌ Error: ${error.message}\n\nMake sure backend is running!`);
+      if (error.code === 'ERR_NETWORK') {
+        alert(`❌ Network Error: Backend server is not running.\n\nPlease start the backend server first.`);
+      } else {
+        alert(`❌ Error: ${error.response?.data?.detail || error.message}\n\nMake sure backend is running!`);
+      }
     }
   };
 

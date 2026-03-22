@@ -8,11 +8,15 @@ import BlockchainView from './components/BlockchainViewEnhanced';
 import VoiceAssistant from './components/VoiceAssistant';
 import CropsManager from './components/CropsManager';
 import ActionsLog from './components/ActionsLog';
+import SatelliteView from './components/SatelliteView';
+import LanguageSelector from './components/LanguageSelector';
+import { useLanguage } from './context/LanguageContext';
 import axios from 'axios';
 
 const API_BASE_URL = 'http://localhost:8000';
 
 function App() {
+  const { t } = useLanguage();
   const [farmer, setFarmer] = useState(null);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [farmId, setFarmId] = useState('FARM001');
@@ -51,17 +55,31 @@ function App() {
         duration_minutes: 10
       });
     } catch (error) {
-      console.error('Error initializing sensors:', error);
+      // Silently handle - backend may not be running yet
+      if (error.code === 'ERR_NETWORK') {
+        console.warn('Backend not available - sensors will be initialized when backend starts');
+      } else {
+        console.error('Error initializing sensors:', error);
+      }
     }
   };
 
   const handleRunAgents = async () => {
     setLoading(true);
     try {
-      await axios.post(`${API_BASE_URL}/run_agents?farm_id=${farmId}`);
-      alert('✅ All AI agents executed successfully! Check the dashboard for recommendations.');
+      const response = await axios.post(`${API_BASE_URL}/run_agents?farm_id=${farmId}`);
+      if (response.data && response.data.error) {
+        alert('⚠️ ' + response.data.error);
+      } else {
+        alert('✅ All AI agents executed successfully! Check the dashboard for recommendations.');
+      }
     } catch (error) {
-      alert('❌ Error running agents: ' + error.message);
+      const errorMsg = error.response?.data?.detail || error.message || 'Unknown error';
+      if (error.code === 'ERR_NETWORK') {
+        alert('❌ Network Error: Backend server is not running.\n\nPlease start the backend server:\n1. Open a terminal in the backend folder\n2. Run: python main.py');
+      } else {
+        alert('❌ Error running agents: ' + errorMsg);
+      }
     } finally {
       setLoading(false);
     }
@@ -78,29 +96,32 @@ function App() {
       <header className="header">
         <div>
           <h1>🌾 Smart Farming AI System</h1>
-          <p>Welcome, {farmer.name} | Farm ID: {farmId}</p>
+          <p>{t('welcome')}, {farmer.name} | {t('farmId')}: {farmId}</p>
         </div>
-        <button 
-          onClick={handleLogout}
-          style={{
-            padding: '0.5rem 1.5rem',
-            background: '#ef4444',
-            color: 'white',
-            border: 'none',
-            borderRadius: '0.5rem',
-            cursor: 'pointer',
-            fontWeight: '600',
-            fontSize: '0.9rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-            transition: 'all 0.3s ease'
-          }}
-          onMouseEnter={(e) => e.target.style.background = '#dc2626'}
-          onMouseLeave={(e) => e.target.style.background = '#ef4444'}
-        >
-          🚪 Logout
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+          <LanguageSelector />
+          <button 
+            onClick={handleLogout}
+            style={{
+              padding: '0.5rem 1.5rem',
+              background: '#ef4444',
+              color: 'white',
+              border: 'none',
+              borderRadius: '0.5rem',
+              cursor: 'pointer',
+              fontWeight: '600',
+              fontSize: '0.9rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              transition: 'all 0.3s ease'
+            }}
+            onMouseEnter={(e) => e.target.style.background = '#dc2626'}
+            onMouseLeave={(e) => e.target.style.background = '#ef4444'}
+          >
+            🚪 {t('logout')}
+          </button>
+        </div>
       </header>
 
       {/* Navigation */}
@@ -109,37 +130,43 @@ function App() {
           className={`nav-btn ${activeTab === 'dashboard' ? 'active' : ''}`}
           onClick={() => setActiveTab('dashboard')}
         >
-          📊 Dashboard
+          📊 {t('dashboard')}
         </button>
         <button 
           className={`nav-btn ${activeTab === 'crops' ? 'active' : ''}`}
           onClick={() => setActiveTab('crops')}
         >
-          🌾 Crops
+          🌾 {t('crops')}
         </button>
         <button 
           className={`nav-btn ${activeTab === 'actions' ? 'active' : ''}`}
           onClick={() => setActiveTab('actions')}
         >
-          📝 Actions Log
+          📝 {t('actionsLog')}
         </button>
         <button 
           className={`nav-btn ${activeTab === 'weather' ? 'active' : ''}`}
           onClick={() => setActiveTab('weather')}
         >
-          🌤️ Weather
+          🌤️ {t('weather')}
         </button>
         <button 
           className={`nav-btn ${activeTab === 'market' ? 'active' : ''}`}
           onClick={() => setActiveTab('market')}
         >
-          💰 Market
+          💰 {t('market')}
+        </button>
+        <button 
+          className={`nav-btn ${activeTab === 'satellite' ? 'active' : ''}`}
+          onClick={() => setActiveTab('satellite')}
+        >
+          🛰️ {t('satellite')}
         </button>
         <button 
           className={`nav-btn ${activeTab === 'blockchain' ? 'active' : ''}`}
           onClick={() => setActiveTab('blockchain')}
         >
-          🌟 Green Tokens
+          🌟 {t('greenTokens')}
         </button>
         <button 
           className="nav-btn"
@@ -151,7 +178,7 @@ function App() {
             opacity: loading ? 0.7 : 1
           }}
         >
-          {loading ? '⏳ Running...' : '🤖 Run All Agents'}
+          {loading ? '⏳ ' + t('loading') : '🤖 ' + t('runAllAgents')}
         </button>
       </nav>
 
@@ -162,6 +189,7 @@ function App() {
         {activeTab === 'actions' && <ActionsLog />}
         {activeTab === 'weather' && <WeatherView apiUrl={API_BASE_URL} />}
         {activeTab === 'market' && <MarketView apiUrl={API_BASE_URL} />}
+        {activeTab === 'satellite' && <SatelliteView farmId={farmId} apiUrl={API_BASE_URL} />}
         {activeTab === 'blockchain' && <BlockchainView apiUrl={API_BASE_URL} farmId={farmId} />}
       </div>
 

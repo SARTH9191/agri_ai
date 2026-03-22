@@ -114,7 +114,11 @@ function Login({ onLogin }) {
       }
     } catch (err) {
       console.error('Error:', err);
-      setError('Connection error. Please ensure backend is running.');
+      if (err.message === 'Failed to fetch') {
+        setError('Cannot connect to server. Please ensure backend is running on http://localhost:8000');
+      } else {
+        setError('Connection error. Please ensure backend is running.');
+      }
       setLoading(false);
     }
   };

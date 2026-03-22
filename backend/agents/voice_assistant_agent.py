@@ -36,7 +36,7 @@ class VoiceAssistantAgent:
                 "water": ["pani", "panyacha", "पाणी", "पाण्याचा", "सिंचन", "sinchan", "irrigation"],
                 "soil": ["maati", "jamin", "माती", "जमीन", "मृदा", "soil"],
                 "disease": ["rog", "ajar", "रोग", "आजार", "बीमारी", "disease"],
-                "market": ["kimmat", "bazaar", "किंमत", "बाजार", "मंडी", "market", "price"],
+                "market": ["kimmat", "bazaar", "bhav", "gavha", "किंमत", "बाजार", "मंडी", "भाव", "गव्हा", "गव्हाची", "दर", "market", "price"],
                 "schemes": ["yojna", "sahaya", "योजना", "साहाय्य", "सरकारी", "scheme"],
                 "help": ["madad", "kashi", "मदत", "कशी", "help", "काय"]
             }
@@ -79,11 +79,18 @@ class VoiceAssistantAgent:
     def process_command(self, text: str, language: str = "en") -> Dict[str, Any]:
         """Process voice/text command and return response"""
         
+        # Auto-detect language if not specified or if text contains non-English chars
+        detected_lang = self._detect_language(text)
+        if detected_lang and detected_lang != language:
+            print(f"🔍 Auto-detected language: {detected_lang} (overriding {language})")
+            language = detected_lang
+        
         result = {
             "agent": self.name,
             "timestamp": datetime.now().isoformat(),
             "input_text": text,
             "language": language,
+            "detected_language": detected_lang,
             "intent": "unknown",
             "response_text": "",
             "action_taken": "",
@@ -136,9 +143,13 @@ class VoiceAssistantAgent:
             from agents.weather_forecast_agent import WeatherForecastAgent
             weather_agent = WeatherForecastAgent()
             weather_data = weather_agent.predict_weather("Delhi", 24)
+            
+            # Use language-specific recommendations
+            recs = weather_data.get("recommendations_multilingual", {}).get(language, weather_data.get("recommendations", []))
+            
             result["data"] = {
                 "summary": weather_data["summary"],
-                "recommendations": weather_data["recommendations"][:2]
+                "recommendations": recs[:2]
             }
             result["action_taken"] = "Fetched weather forecast"
         
@@ -214,13 +225,57 @@ class VoiceAssistantAgent:
         elif intent == "market":
             from agents.market_forecast_agent import MarketForecastAgent
             market_agent = MarketForecastAgent()
-            market_data = market_agent.forecast_prices("wheat", 7)
-            result["data"] = {
-                "current_price": market_data["current_price"],
-                "trend": market_data["trend"],
-                "recommendation": market_data["recommendations"][0] if market_data["recommendations"] else "Hold"
-            }
-            result["action_taken"] = "Fetched market prices"
+            
+            try:
+                market_data = market_agent.forecast_prices("wheat", 7)
+                
+                # Check if we got valid data (even fallback data is useful)
+                if market_data and market_data.get("current_price"):
+                    data_source = market_data.get("data_source", "")
+                    is_live = "Live API" in data_source
+                    
+                    result["data"] = {
+                        "current_price": market_data["current_price"],
+                        "trend": market_data.get("trend", "stable"),
+                        "recommendation": market_data["recommendations"][0] if market_data.get("recommendations") else "Hold",
+                        "data_source": "Live API" if is_live else "Estimated",
+                        "is_live": is_live
+                    }
+                    result["action_taken"] = "Fetched market prices" + (" (Live)" if is_live else " (Estimated)")
+                else:
+                    raise Exception("No market data available")
+                    
+            except Exception as e:
+                print(f"⚠️ Market data error: {e}")
+                # Show reasonable fallback message
+                if language == "hi":
+                    result["data"] = {
+                        "current_price": "₹2,100-2,500",
+                        "trend": "stable",
+                        "recommendation": "Hold",
+                        "data_source": "Estimated",
+                        "is_live": False,
+                        "note": "API अस्थायी रूप से अनुपलब्ध है"
+                    }
+                elif language == "mr":
+                    result["data"] = {
+                        "current_price": "₹2,100-2,500",
+                        "trend": "stable",
+                        "recommendation": "Hold",
+                        "data_source": "Estimated",
+                        "is_live": False,
+                        "note": "API तात्पुरते अनुपलब्ध आहे"
+                    }
+                else:
+                    result["data"] = {
+                        "current_price": "₹2,100-2,500",
+                        "trend": "stable",
+                        "recommendation": "Hold",
+                        "data_source": "Estimated",
+                        "is_live": False,
+                        "note": "API temporarily unavailable"
+                    }
+                result["action_taken"] = "Using estimated market prices"
         
         elif intent == "schemes":
             from agents.govt_scheme_agent import GovtSchemeAgent
@@ -278,10 +333,20 @@ class VoiceAssistantAgent:
                 return f"Crop health status is {status}. No major diseases detected."
             
             elif intent == "market":
+                # Check for API error
+                if 'error' in data:
+                    return data.get('message', 'Market data unavailable')
+                
                 price = data.get('current_price', 'N/A')
                 trend = data.get('trend', 'stable')
                 rec = data.get('recommendation', 'Hold')
-                return f"Current wheat price is {price} rupees per quintal. Market trend is {trend}. Recommendation: {rec}."
+                is_live = data.get('is_live', False)
+                note = data.get('note', '')
+                
+                source_text = " from live API" if is_live else " (estimated range)"
+                note_text = f" Note: {note}" if note else ""
+                
+                return f"Current wheat price is {price} rupees per quintal{source_text}. Market trend is {trend}. Recommendation: {rec}.{note_text}"
             
             elif intent == "schemes":
                 schemes = data.get('top_schemes', [])
@@ -318,12 +383,22 @@ class VoiceAssistantAgent:
                     return f"फसल की स्थिति: {status}। कृपया ध्यान दें।"
             
             elif intent == "market":
+                # Check for API error
+                if 'error' in data:
+                    return data.get('message', 'बाजार डेटा उपलब्ध नहीं है')
+                
                 price = data.get('current_price', 'N/A')
                 trend = data.get('trend', 'stable')
                 trend_hi = {'stable': 'स्थिर', 'rising': 'बढ़ रहा', 'falling': 'गिर रहा'}.get(trend, trend)
                 rec = data.get('recommendation', 'Hold')
                 rec_hi = {'Hold': 'रुकें', 'Sell': 'बेचें', 'Wait': 'प्रतीक्षा करें'}.get(rec, rec)
-                return f"गेहूं का वर्तमान भाव {price} रुपये प्रति क्विंटल है। बाजार का रुझान {trend_hi} है। सुझाव: {rec_hi}।"
+                is_live = data.get('is_live', False)
+                note = data.get('note', '')
+                
+                source_text = " लाइव API से" if is_live else " (अनुमानित रेंज)"
+                note_text = f" नोट: {note}" if note else ""
+                
+                return f"गेहूं का वर्तमान भाव {price} रुपये प्रति क्विंटल है{source_text}। बाजार का रुझान {trend_hi} है। सुझाव: {rec_hi}।{note_text}"
             
             elif intent == "schemes":
                 schemes = data.get('top_schemes', [])
@@ -369,12 +444,22 @@ class VoiceAssistantAgent:
                     return f"पिकाची आरोग्य स्थिती: {status}. कृपया लक्ष द्या."
             
             elif intent == "market":
+                # Check for API error
+                if 'error' in data:
+                    return data.get('message', 'बाजार डेटा उपलब्ध नाही')
+                
                 price = data.get('current_price', 'N/A')
                 trend = data.get('trend', 'stable')
                 trend_mr = {'stable': 'स्थिर', 'rising': 'वाढत आहे', 'falling': 'घटत आहे'}.get(trend, trend)
                 rec = data.get('recommendation', 'Hold')
                 rec_mr = {'Hold': 'थांबा', 'Sell': 'विका', 'Wait': 'प्रतीक्षा करा'}.get(rec, rec)
-                return f"गव्हाची सध्याची किंमत {price} रुपये प्रति क्विंटल आहे। बाजार ट्रेंड {trend_mr} आहे। सल्ला: {rec_mr}।"
+                is_live = data.get('is_live', False)
+                note = data.get('note', '')
+                
+                source_text = " लाइव्ह API वरून" if is_live else " (अंदाजे रेंज)"
+                note_text = f" नोंद: {note}" if note else ""
+                
+                return f"गव्हाची सध्याची किंमत {price} रुपये प्रति क्विंटल आहे{source_text}। बाजार ट्रेंड {trend_mr} आहे। सल्ला: {rec_mr}।{note_text}"
             
             elif intent == "schemes":
                 schemes = data.get('top_schemes', [])
@@ -583,3 +668,52 @@ class VoiceAssistantAgent:
                 
         except Exception as e:
             return {"success": False, "error": str(e)}
+    
+    def _detect_language(self, text: str) -> str:
+        """Auto-detect language from text based on character scripts"""
+        # Check for Devanagari script (Hindi/Marathi)
+        devanagari_chars = sum(1 for char in text if '\u0900' <= char <= '\u097F')
+        total_chars = len([c for c in text if c.isalpha()])
+        
+        if total_chars == 0:
+            return "en"  # Default to English
+        
+        devanagari_ratio = devanagari_chars / total_chars if total_chars > 0 else 0
+        
+        # If more than 30% Devanagari, determine if Hindi or Marathi
+        if devanagari_ratio > 0.3:
+            text_lower = text.lower()
+            
+            # Marathi-specific words/patterns
+            marathi_indicators = ['आहे', 'आहेत', 'काय', 'कशी', 'तुम्ही', 'माती', 'पाऊस', 'मदत']
+            marathi_count = sum(1 for word in marathi_indicators if word in text)
+            
+            # Hindi-specific words/patterns
+            hindi_indicators = ['है', 'हैं', 'क्या', 'कैसे', 'आप', 'मिट्टी', 'बारिश', 'मदद']
+            hindi_count = sum(1 for word in hindi_indicators if word in text)
+            
+            # Return based on indicator count
+            if marathi_count > hindi_count:
+                return "mr"
+            elif hindi_count > marathi_count:
+                return "hi"
+            else:
+                # Default to Hindi if unclear
+                return "hi"
+        
+        # Check for common Hindi/Marathi romanized words
+        text_lower = text.lower()
+        
+        marathi_roman = ['hava', 'paus', 'maati', 'kashi', 'tumhi', 'mala']
+        marathi_roman_count = sum(1 for word in marathi_roman if word in text_lower)
+        
+        hindi_roman = ['mausam', 'barish', 'mitti', 'kaise', 'aap', 'mujhe']
+        hindi_roman_count = sum(1 for word in hindi_roman if word in text_lower)
+        
+        if marathi_roman_count > hindi_roman_count and marathi_roman_count > 0:
+            return "mr"
+        elif hindi_roman_count > 0:
+            return "hi"
+        
+        # Default to English
+        return "en"

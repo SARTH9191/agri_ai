@@ -8,6 +8,8 @@ function VoiceAssistant({ apiUrl }) {
   const [showInputModal, setShowInputModal] = useState(false);
   const [textInput, setTextInput] = useState('');
   const [language, setLanguage] = useState('en');
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [currentAudio, setCurrentAudio] = useState(null);
 
   const handleVoiceCommand = async (text) => {
     try {
@@ -16,19 +18,203 @@ function VoiceAssistant({ apiUrl }) {
         language: language
       });
       
-      setResponse(res.data.voice_summary || res.data.response_text);
+      const responseText = res.data.voice_summary || res.data.response_text;
+      setResponse(responseText);
       setShowModal(true);
       
-      // Speak response (if browser supports)
-      if ('speechSynthesis' in window) {
-        const utterance = new SpeechSynthesisUtterance(res.data.voice_summary || res.data.response_text);
-        utterance.lang = language === 'hi' ? 'hi-IN' : language === 'mr' ? 'mr-IN' : 'en-US';
-        window.speechSynthesis.speak(utterance);
-      }
+      // Speak response with multilingual support
+      await speakText(responseText, language);
     } catch (error) {
       console.error('Error processing voice command:', error);
       setResponse('Sorry, I could not process your request.');
       setShowModal(true);
+    }
+  };
+
+  // Enhanced Multilingual Text-to-Speech Function
+  const speakText = async (text, lang) => {
+    try {
+      // Stop any ongoing speech
+      stopSpeech();
+      setIsSpeaking(true);
+
+      console.log('🔊 Starting TTS for text:', text.substring(0, 50) + '...');
+      console.log('🌐 Language:', lang);
+
+      // Method 1: Try backend gTTS (better for Hindi/Marathi)
+      try {
+        console.log('📡 Attempting backend gTTS...');
+        const audioResponse = await axios.post(
+          `${apiUrl}/text_to_speech`,
+          null,
+          {
+            params: { text, language: lang },
+            responseType: 'blob',
+            timeout: 10000 // 10 second timeout
+          }
+        );
+        
+        console.log('✅ Backend TTS response received, size:', audioResponse.data.size, 'bytes');
+        
+        // Play audio from backend
+        const audioBlob = new Blob([audioResponse.data], { type: 'audio/mpeg' });
+        const audioUrl = URL.createObjectURL(audioBlob);
+        const audio = new Audio(audioUrl);
+        
+        // Set volume to maximum
+        audio.volume = 1.0;
+        
+        setCurrentAudio(audio);
+        
+        audio.onloadedmetadata = () => {
+          console.log('🎵 Audio loaded, duration:', audio.duration, 'seconds');
+        };
+        
+        audio.onplay = () => {
+          console.log('▶️ Audio started playing');
+        };
+        
+        audio.onended = () => {
+          console.log('⏹️ Audio finished playing');
+          URL.revokeObjectURL(audioUrl);
+          setIsSpeaking(false);
+          setCurrentAudio(null);
+        };
+        
+        audio.onerror = (e) => {
+          console.error('❌ Audio playback error:', e);
+          console.error('Audio error details:', audio.error);
+          URL.revokeObjectURL(audioUrl);
+          setIsSpeaking(false);
+          setCurrentAudio(null);
+          
+          // Try browser fallback on audio error
+          throw new Error('Audio playback failed');
+        };
+        
+        try {
+          console.log('🎬 Attempting to play audio...');
+          const playPromise = audio.play();
+          
+          if (playPromise !== undefined) {
+            await playPromise;
+            console.log('✅ Audio playing successfully');
+          }
+        } catch (playError) {
+          console.error('❌ Play failed:', playError);
+          console.error('This might be due to browser autoplay policy');
+          
+          // Show alert to user
+          alert('Please click the "Replay" button to hear the response. Browser blocked autoplay.');
+          setIsSpeaking(false);
+          
+          // Keep audio available for manual replay
+          return;
+        }
+        
+        return; // Exit if backend TTS works
+      } catch (backendError) {
+        console.warn('⚠️ Backend TTS failed:', backendError.message);
+        console.log('🔄 Falling back to browser Web Speech API...');
+      }
+
+      // Method 2: Fallback to browser Web Speech API
+      if ('speechSynthesis' in window) {
+        console.log('🗣️ Using browser Web Speech API');
+        
+        // Load voices if not loaded
+        const voices = window.speechSynthesis.getVoices();
+        if (voices.length === 0) {
+          console.log('⏳ Waiting for voices to load...');
+          await new Promise(resolve => {
+            window.speechSynthesis.onvoiceschanged = () => resolve();
+            setTimeout(resolve, 1000); // Timeout after 1 second
+          });
+        }
+        
+        const utterance = new SpeechSynthesisUtterance(text);
+        
+        // Set language with proper locale codes
+        const langMap = {
+          'hi': 'hi-IN',
+          'mr': 'mr-IN',
+          'en': 'en-US'
+        };
+        utterance.lang = langMap[lang] || 'en-US';
+        
+        // Configure voice parameters
+        utterance.rate = 0.9; // Slightly slower for clarity
+        utterance.pitch = 1.0;
+        utterance.volume = 1.0;
+        
+        // Try to find native voice for the language
+        const loadedVoices = window.speechSynthesis.getVoices();
+        console.log('📢 Available voices:', loadedVoices.length);
+        
+        const nativeVoice = loadedVoices.find(voice => 
+          voice.lang.startsWith(lang) || voice.lang.startsWith(langMap[lang])
+        );
+        
+        if (nativeVoice) {
+          utterance.voice = nativeVoice;
+          console.log('✅ Using voice:', nativeVoice.name, '(' + nativeVoice.lang + ')');
+        } else {
+          console.log('⚠️ No native voice found for', lang, 'using default');
+        }
+        
+        // Speak with error handling
+        return new Promise((resolve, reject) => {
+          utterance.onstart = () => {
+            console.log('▶️ Browser TTS started');
+          };
+          
+          utterance.onend = () => {
+            console.log('✅ Browser TTS finished');
+            setIsSpeaking(false);
+            resolve();
+          };
+          
+          utterance.onerror = (event) => {
+            console.error('❌ Browser TTS error:', event);
+            setIsSpeaking(false);
+            reject(event);
+          };
+          
+          console.log('🎬 Speaking with browser TTS...');
+          window.speechSynthesis.speak(utterance);
+        });
+      } else {
+        console.error('❌ Speech Synthesis not supported in this browser');
+        setIsSpeaking(false);
+      }
+    } catch (error) {
+      console.error('❌ Text-to-speech error:', error);
+      setIsSpeaking(false);
+      // Silent fail - don't disrupt user experience
+    }
+  };
+
+  // Stop speech function
+  const stopSpeech = () => {
+    // Stop audio playback
+    if (currentAudio) {
+      currentAudio.pause();
+      currentAudio.currentTime = 0;
+      setCurrentAudio(null);
+    }
+    
+    // Stop browser speech synthesis
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    
+    setIsSpeaking(false);
+  };
+
+  // Replay speech function
+  const replaySpeech = () => {
+    if (response) {
+      speakText(response, language);
     }
   };
 
@@ -333,17 +519,68 @@ function VoiceAssistant({ apiUrl }) {
               {response}
             </p>
             
+            {/* TTS Controls */}
+            <div style={{ 
+              display: 'flex', 
+              gap: '0.5rem', 
+              marginBottom: '1rem',
+              justifyContent: 'center'
+            }}>
+              <button
+                onClick={replaySpeech}
+                disabled={isSpeaking}
+                style={{
+                  padding: '0.5rem 1rem',
+                  borderRadius: '6px',
+                  border: '1px solid #10b981',
+                  background: isSpeaking ? '#e5e7eb' : 'white',
+                  cursor: isSpeaking ? 'not-allowed' : 'pointer',
+                  fontSize: '0.875rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.25rem'
+                }}
+              >
+                🔊 {isSpeaking ? 'Speaking...' : 'Replay'}
+              </button>
+              
+              {isSpeaking && (
+                <button
+                  onClick={stopSpeech}
+                  style={{
+                    padding: '0.5rem 1rem',
+                    borderRadius: '6px',
+                    border: '1px solid #ef4444',
+                    background: 'white',
+                    cursor: 'pointer',
+                    fontSize: '0.875rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.25rem'
+                  }}
+                >
+                  ⏹️ Stop
+                </button>
+              )}
+            </div>
+            
             <div style={{ display: 'flex', gap: '1rem' }}>
               <button 
                 className="btn btn-primary"
-                onClick={() => setShowModal(false)}
+                onClick={() => {
+                  stopSpeech();
+                  setShowModal(false);
+                }}
                 style={{ flex: 1 }}
               >
                 Close
               </button>
               <button 
                 className="btn btn-secondary"
-                onClick={handleClick}
+                onClick={() => {
+                  stopSpeech();
+                  handleClick();
+                }}
                 style={{ flex: 1 }}
               >
                 🎤 Ask Again
