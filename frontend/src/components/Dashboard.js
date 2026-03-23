@@ -66,8 +66,11 @@ function Dashboard({ farmId, apiUrl }) {
 
   const triggerScenario = async (scenario) => {
     try {
-      const response = await axios.post(`${apiUrl}/test/scenario/${scenario}`);
-      alert(`✅ ${response.data.message}\n\nRecommendations will update in ~10 seconds!`);
+      const targetFarmId = farmId || 'FARM001';
+      const response = await axios.post(`${apiUrl}/test/scenario/${scenario}?farm_id=${encodeURIComponent(targetFarmId)}`);
+      await fetchDashboardData();
+      await fetchRealtimeRecommendations();
+      alert(`✅ ${response.data.message}\n\nDashboard updated successfully.`);
     } catch (error) {
       if (error.code === 'ERR_NETWORK') {
         alert(`❌ Network Error: Backend server is not running.\n\nPlease start the backend server first.`);

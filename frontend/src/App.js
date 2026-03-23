@@ -15,6 +15,11 @@ import axios from 'axios';
 
 const API_BASE_URL = 'http://localhost:8000';
 
+const getFarmIdFromFarmer = (farmerData) => {
+  if (!farmerData) return 'FARM001';
+  return farmerData.farmerId || farmerData.farmer_id || 'FARM001';
+};
+
 function App() {
   const { t } = useLanguage();
   const [farmer, setFarmer] = useState(null);
@@ -26,13 +31,15 @@ function App() {
   useEffect(() => {
     const storedFarmer = localStorage.getItem('farmer');
     if (storedFarmer) {
-      setFarmer(JSON.parse(storedFarmer));
+      const parsedFarmer = JSON.parse(storedFarmer);
+      setFarmer(parsedFarmer);
+      setFarmId(getFarmIdFromFarmer(parsedFarmer));
     }
   }, []);
 
   const handleLogin = (farmerData) => {
     setFarmer(farmerData);
-    setFarmId(farmerData.farmerId);
+    setFarmId(getFarmIdFromFarmer(farmerData));
   };
 
   const handleLogout = () => {
@@ -44,14 +51,14 @@ function App() {
   // Initialize sensor data on load
   useEffect(() => {
     if (farmer) {
-      initializeSensors();
+      initializeSensors(getFarmIdFromFarmer(farmer));
     }
   }, [farmer]);
 
-  const initializeSensors = async () => {
+  const initializeSensors = async (targetFarmId = farmId) => {
     try {
       await axios.post(`${API_BASE_URL}/simulate_sensors`, {
-        farm_id: farmId,
+        farm_id: targetFarmId,
         duration_minutes: 10
       });
     } catch (error) {
